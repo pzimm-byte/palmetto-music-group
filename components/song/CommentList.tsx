@@ -3,14 +3,17 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Send, ThumbsUp } from 'lucide-react';
-import { formatTime, timeAgo } from '@/lib/format';
+import { formatTime } from '@/lib/format';
 import type { CommentNode } from '@/lib/data/queries';
-import { postReply, toggleReaction } from '@/lib/data/actions';
+import { deleteComment, postReply, toggleReaction } from '@/lib/data/actions';
 import { Avatar } from '@/components/bits';
+import { Ago, ConfirmButton } from '@/components/ui';
+
+type Viewer = { id: string; isAdmin: boolean };
 
 const PAGE = 20;
 
-export function CommentList({ comments, onJump, writerFirst }: { comments: CommentNode[]; onJump: (t: number) => void; writerFirst: string }) {
+export function CommentList({ comments, onJump, writerFirst, viewer }: { comments: CommentNode[]; onJump: (t: number) => void; writerFirst: string; viewer: Viewer }) {
   const [shown, setShown] = useState(PAGE);
   if (comments.length === 0) {
     return (
@@ -22,7 +25,7 @@ export function CommentList({ comments, onJump, writerFirst }: { comments: Comme
   return (
     <section className="stack gap-12" aria-label="Feedback">
       {comments.slice(0, shown).map((c) => (
-        <Comment key={c.id} c={c} onJump={onJump} />
+        <Comment key={c.id} c={c} onJump={onJump} viewer={viewer} />
       ))}
       {comments.length > shown && (
         <button className="btn btn-outline" style={{ alignSelf: 'center' }} onClick={() => setShown((n) => n + PAGE)}>
@@ -43,7 +46,7 @@ function Name({ c }: { c: CommentNode }) {
   );
 }
 
-function Comment({ c, onJump }: { c: CommentNode; onJump: (t: number) => void }) {
+function Comment({ c, onJump, viewer }: { c: CommentNode; onJump: (t: number) => void; viewer: Viewer }) {
   const router = useRouter();
   const [liked, setLiked] = useState(c.liked);
   const [likes, setLikes] = useState(c.likes);
@@ -62,6 +65,13 @@ function Comment({ c, onJump }: { c: CommentNode; onJump: (t: number) => void })
         setLiked(!!r.liked);
       }
     });
+  };
+
+  const canDelete = (x: CommentNode) => viewer.isAdmin || x.author_id === viewer.id;
+  const remove = async (id: string) => {
+    const r = await deleteComment(id);
+    if (r.ok) router.refresh();
+    return r;
   };
 
   const sendReply = () => {
@@ -90,7 +100,7 @@ function Comment({ c, onJump }: { c: CommentNode; onJump: (t: number) => void })
             <Name c={c} />
             {c.is_writer && <span className="meta" style={{ fontWeight: 400, fontSize: 12 }}> · writer</span>}
           </div>
-          <div className="helper">{timeAgo(new Date(c.created_at))}</div>
+          <div className="helper"><Ago at={c.created_at} /></div>
         </div>
         {c.timestamp_seconds !== null && (
           <button className="time-chip" aria-label={`Jump to ${formatTime(c.timestamp_seconds)}`} onClick={() => onJump(c.timestamp_seconds as number)}>
@@ -107,6 +117,7 @@ function Comment({ c, onJump }: { c: CommentNode; onJump: (t: number) => void })
           <ThumbsUp size={16} strokeWidth={2} aria-hidden="true" />
           {likes}
         </button>
+        {canDelete(c) && <ConfirmButton label="Delete" ask={c.replies.length ? 'Delete this and its replies?' : 'Delete this comment?'} onConfirm={() => remove(c.id)} />}
       </div>
 
       {c.replies.map((r) => (
@@ -117,9 +128,14 @@ function Comment({ c, onJump }: { c: CommentNode; onJump: (t: number) => void })
               <Name c={r} />
             </span>
             {r.is_writer && <span className="helper">· writer</span>}
-            <span className="helper">· {timeAgo(new Date(r.created_at))}</span>
+            <span className="helper">· <Ago at={r.created_at} /></span>
           </div>
           <p className="break" style={{ fontSize: 14, whiteSpace: 'pre-line' }}>{r.body}</p>
+          {canDelete(r) && (
+            <div className="comment-actions">
+              <ConfirmButton label="Delete" ariaLabel="Delete reply" ask="Delete this reply?" onConfirm={() => remove(r.id)} />
+            </div>
+          )}
         </div>
       ))}
 

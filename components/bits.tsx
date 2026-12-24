@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { MessageCircle, Music, User } from 'lucide-react';
-import { STATUS_LABEL, avatarTone, formatTime, initials, type SongStatus } from '@/lib/format';
+import { STATUS_LABEL, avatarTone, formatTime, initials, type DateTile as Tile, type SongStatus } from '@/lib/format';
 
 export function StatusTag({ status, large = false }: { status: SongStatus; large?: boolean }) {
   return <span className={`tag tag-${status}${large ? ' tag-lg' : ''}`}>{STATUS_LABEL[status]}</span>;
@@ -81,5 +81,15 @@ export function FeedbackRowCard({ song, index }: { song: SongRowData; index: num
       </span>
       <StatusTag status={song.status} />
     </Link>
+  );
+}
+
+/** Decorative: always shown next to the full date in words. */
+export function DateTile({ tile, brand = false }: { tile: Tile; brand?: boolean }) {
+  return (
+    <div className={`date-tile${brand ? '' : ' date-tile-plain'}`}>
+      <span className="date-tile-day" aria-hidden="true">{tile.top}</span>
+      <span className="date-tile-time" aria-hidden="true">{tile.main}</span>
+    </div>
   );
 }

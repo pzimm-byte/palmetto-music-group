@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronLeft, FileText, Headphones, MapPin, Pause, Play, RotateCcw, RotateCw, Send, Upload } from 'lucide-react';
-import { formatTime, waveformBars, type SongStatus } from '@/lib/format';
+import { Check, ChevronLeft, FileText, Headphones, LoaderCircle, MapPin, Pause, Pencil, Play, RotateCcw, RotateCw, Send, Upload } from 'lucide-react';
+import { barHeights, formatTime, type SongStatus } from '@/lib/format';
 import type { CommentNode, Ratings } from '@/lib/data/queries';
 import { postComment, rateVersion, setReviewComplete, type RatingCategory } from '@/lib/data/actions';
 import { StatusTag } from '@/components/bits';
@@ -22,12 +22,14 @@ type Props = {
     status: SongStatus;
     chordChartName: string | null;
     chordChartPages: number | null;
+    hasChart: boolean;
     writerFirst: string;
     writerLast: string;
     uploaded: string;
   };
   versions: { number: number; date: string }[];
-  current: { id: string; number: number; duration: number; date: string };
+  current: { id: string; number: number; duration: number; date: string; hasAudio: boolean; peaks: number[] | null };
+  viewer: { id: string; isAdmin: boolean };
   latestNumber: number;
   isWriter: boolean;
   newCount: number;
@@ -46,10 +48,15 @@ const CATS: { key: RatingCategory; name: string }[] = [
 
 export function SongView(p: Props) {
   const router = useRouter();
-  const player = usePlayer(p.current.duration);
+  const player = usePlayer({
+    src: p.current.hasAudio ? `/api/audio/${p.current.id}` : null,
+    duration: p.current.duration,
+    title: `${p.song.title} (v${p.current.number})`,
+    artist: `${p.song.writerFirst} ${p.song.writerLast}`,
+  });
   const D = p.current.duration;
-  const versionId = p.current.id;
-  const bars = useMemo(() => waveformBars(versionId), [versionId]);
+  const peaks = p.current.peaks;
+  const bars = useMemo(() => barHeights(peaks), [peaks]);
   const isLatest = p.current.number === p.latestNumber;
 
   // ----- version picker: latest on the right, open scrolled to the right -----
@@ -118,7 +125,6 @@ export function SongView(p: Props) {
   };
 
   const [tab, setTab] = useState<'f' | 'l' | 'c'>('f');
-  const [chartNote, setChartNote] = useState(false);
   const markers = p.comments.filter((c) => c.timestamp_seconds !== null);
   const playedBars = Math.round((bars.length * player.position) / D);
   const meta = [p.song.key ? `Key of ${p.song.key}` : null, p.song.tempo ? `${p.song.tempo} BPM` : null].filter(Boolean).join(' · ');
@@ -131,7 +137,13 @@ export function SongView(p: Props) {
           <ChevronLeft size={22} strokeWidth={2} aria-hidden="true" />
         </Link>
         <span style={{ fontWeight: 600, fontSize: 16 }}>Song</span>
-        <span style={{ width: 44 }} aria-hidden="true" />
+        {p.isWriter || p.viewer.isAdmin ? (
+          <Link href={`/songs/${p.song.id}/edit`} className="icon-btn" aria-label="Edit song details" style={{ marginRight: -8 }}>
+            <Pencil size={20} strokeWidth={2} aria-hidden="true" />
+          </Link>
+        ) : (
+          <span style={{ width: 44 }} aria-hidden="true" />
+        )}
       </header>
 
       <main className="stack gap-16">
@@ -210,6 +222,8 @@ export function SongView(p: Props) {
               Playing v{p.current.number} from {p.current.date}. The latest version is v{p.latestNumber}.
             </div>
           )}
+          {!player.available && <div className="older-note" role="status">There&apos;s no audio file on this version.</div>}
+          {player.failed && <div className="error-box" role="alert">The recording didn&apos;t load. Check your connection, then press play to try again.</div>}
           <div className="markers">
             {markers.map((m) => {
               // Tap area is 44px, narrowed to the gap to the nearest other dot so crowded dots stay individually tappable.
@@ -270,8 +284,8 @@ export function SongView(p: Props) {
             <button className="icon-btn" aria-label="Back 10 seconds" onClick={() => player.skip(-10)}>
               <RotateCcw size={24} strokeWidth={2} aria-hidden="true" />
             </button>
-            <button className="play-btn" aria-label={player.playing ? 'Pause' : 'Play'} onClick={player.toggle}>
-              {player.playing ? <Pause size={26} fill="currentColor" aria-hidden="true" /> : <Play size={26} fill="currentColor" aria-hidden="true" style={{ marginLeft: 3 }} />}
+            <button className="play-btn" aria-label={player.playing ? 'Pause' : 'Play'} aria-busy={player.waiting} onClick={player.toggle} disabled={!player.available}>
+              {player.waiting ? <LoaderCircle size={28} className="spin" aria-hidden="true" /> : player.playing ? <Pause size={26} fill="currentColor" aria-hidden="true" /> : <Play size={26} fill="currentColor" aria-hidden="true" style={{ marginLeft: 3 }} />}
             </button>
             <button className="icon-btn" aria-label="Forward 10 seconds" onClick={() => player.skip(10)}>
               <RotateCw size={24} strokeWidth={2} aria-hidden="true" />
@@ -392,7 +406,7 @@ export function SongView(p: Props) {
 
         {tab === 'f' && (
           <div role="tabpanel" id="panel-f" aria-labelledby="tab-f">
-            <CommentList comments={p.comments} onJump={player.seek} writerFirst={p.song.writerFirst} />
+            <CommentList comments={p.comments} onJump={player.seek} writerFirst={p.song.writerFirst} viewer={p.viewer} />
           </div>
         )}
         {tab === 'l' && (
@@ -415,15 +429,13 @@ export function SongView(p: Props) {
                       {p.song.chordChartPages ? ` · ${p.song.chordChartPages} ${p.song.chordChartPages === 1 ? 'page' : 'pages'}` : ''}
                     </span>
                   </span>
-                  <button className="btn btn-primary" style={{ padding: '0 16px', fontSize: 13 }} onClick={() => setChartNote(true)}>
-                    Open
-                  </button>
+                  {p.song.hasChart && (
+                    <a href={`/api/chart/${p.song.id}`} target="_blank" rel="noopener" className="btn btn-primary" style={{ padding: '0 16px', fontSize: 13 }}>
+                      Open<span className="sr-only"> chord chart in a new tab</span>
+                    </a>
+                  )}
                 </div>
-                {chartNote && (
-                  <p className="older-note" role="status">
-                    Chord chart files open once file storage is switched on (next phase). This is sample data.
-                  </p>
-                )}
+                {!p.song.hasChart && <p className="older-note" role="status">The PDF for this chart hasn&apos;t been uploaded.</p>}
               </>
             ) : (
               <span className="meta">No chord chart attached yet.</span>

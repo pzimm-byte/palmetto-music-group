@@ -26,24 +26,42 @@ export function formatMB(bytes: number): string {
   return mb < 10 ? mb.toFixed(1) : String(Math.round(mb));
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** The group meets in Greenville, SC, so every date is shown in its time zone, on the server and in the browser alike. */
+export const TIME_ZONE = 'America/New_York';
 
 export function formatShortDate(d: Date): string {
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TIME_ZONE }).format(d);
 }
 
-/** "Today", "Yesterday", "3 days ago", or "Oct 14" for older dates. */
+/** Whole calendar days between two moments, as a Greenville wall calendar would count them. */
+function calendarDays(from: Date, to: Date): number {
+  const day = (d: Date) => Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d));
+  return Math.round((day(to) - day(from)) / 86400000);
+}
+
+/** "5 min ago", "3 hours ago", "Yesterday", "3 days ago", or "Oct 14" for older dates. */
 export function timeAgo(d: Date, now: Date = new Date()): string {
-  const ms = now.getTime() - d.getTime();
-  const mins = Math.floor(ms / 60000);
+  const mins = Math.floor((now.getTime() - d.getTime()) / 60000);
   if (mins < 1) return 'Just now';
   if (mins < 60) return `${mins} min ago`;
+  const days = calendarDays(d, now);
   const hours = Math.floor(mins / 60);
-  if (hours < 24 && now.getUTCDate() === d.getUTCDate()) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
-  const days = Math.floor(ms / 86400000);
-  if (days <= 1) return now.getUTCDate() === d.getUTCDate() ? 'Today' : 'Yesterday';
+  if (days <= 0) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  if (days === 1) return 'Yesterday';
   if (days < 7) return `${days} days ago`;
   return formatShortDate(d);
+}
+
+export type DateTile = { top: string; main: string; long: string };
+
+/** The calendar tile: "THU / 7 PM" within the coming week, otherwise "DEC / 14". */
+export function dateTile(d: Date, now: Date = new Date()): DateTile {
+  const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...o, timeZone: TIME_ZONE }).format(d);
+  const time = part({ hour: 'numeric', minute: '2-digit' }).replace(':00', '').replace(/\u202f/g, ' ');
+  const long = `${part({ weekday: 'long', month: 'long', day: 'numeric' })} at ${time}`;
+  const days = calendarDays(now, d);
+  if (days >= 0 && days < 7) return { top: part({ weekday: 'short' }).toUpperCase(), main: time, long };
+  return { top: part({ month: 'short' }).toUpperCase(), main: part({ day: 'numeric' }), long };
 }
 
 export function initials(first: string, last: string): string {
@@ -57,17 +75,27 @@ export function greeting(now: Date = new Date(), timeZone = 'America/New_York'):
   return 'Good evening';
 }
 
-/** Deterministic pseudo-waveform for a version (real peaks come from audio in Phase 2). */
-export function waveformBars(seed: string, count = 60): number[] {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
-  const phase = ((h >>> 0) % 1000) / 1000;
-  const out: number[] = [];
+export const PEAK_COUNT = 60;
+
+/** Bar heights (px) for the player. `peaks` are 0-100 loudness values measured from the recording. */
+export function barHeights(peaks: number[] | null): number[] {
+  if (!peaks?.length) return Array.from({ length: PEAK_COUNT }, () => 14); // outline unknown: say so with a flat line
+  return peaks.map((p) => 6 + Math.round((clamp(p, 0, 100) / 100) * 58));
+}
+
+/** Loudness outline of a recording: RMS per slice, scaled so the loudest slice is 100. */
+export function computePeaks(samples: Float32Array, count = PEAK_COUNT): number[] {
+  const size = Math.max(1, Math.floor(samples.length / count));
+  const rms: number[] = [];
   for (let i = 0; i < count; i++) {
-    const v = Math.abs(Math.sin(i * 0.55 + phase * 6) * Math.cos(i * 0.17 + phase * 3));
-    out.push(12 + Math.round(40 * v + 8 * (((i * 7 + Math.floor(phase * 10)) % 5) / 5)));
+    let sum = 0;
+    const from = i * size;
+    const to = Math.min(samples.length, from + size);
+    for (let j = from; j < to; j++) sum += samples[j] * samples[j];
+    rms.push(Math.sqrt(sum / Math.max(1, to - from)));
   }
-  return out;
+  const max = Math.max(...rms);
+  return rms.map((r) => (max > 0 ? Math.round((r / max) * 100) : 0));
 }
 
 export function clamp(n: number, lo: number, hi: number): number {
@@ -83,4 +111,4 @@ export function avatarTone(id: string): (typeof AVATAR_TONES)[number] {
 }
 
 export const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
-export const AUDIO_TYPES = ['audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac', 'audio/wav', 'audio/x-wav', 'audio/wave'];
+export const MAX_CHART_BYTES = 20 * 1024 * 1024;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATUS_LABEL, avatarTone, clamp, formatMB, formatTime, greeting, initials, isStatus, timeAgo, waveformBars } from '@/lib/format';
+import { PEAK_COUNT, STATUS_LABEL, avatarTone, barHeights, clamp, computePeaks, dateTile, formatMB, formatTime, formatShortDate, greeting, initials, isStatus, timeAgo } from '@/lib/format';
 import { isPublicPath } from '@/lib/auth/mode';
 
 describe('formatTime', () => {
@@ -28,6 +28,23 @@ describe('timeAgo', () => {
   });
 });
 
+describe('dates are Greenville dates', () => {
+  it('an evening upload keeps its own day', () => {
+    expect(formatShortDate(new Date('2026-11-10T02:00:00Z'))).toBe('Nov 9'); // 9 PM ET on the 9th
+  });
+  it('"Yesterday" means the calendar day before', () => {
+    const now = new Date('2026-11-09T14:00:00Z'); // 9 AM ET
+    expect(timeAgo(new Date('2026-11-09T03:00:00Z'), now)).toBe('Yesterday'); // 10 PM ET the night before
+    expect(timeAgo(new Date('2026-11-09T05:30:00Z'), now)).toBe('8 hours ago'); // 12:30 AM ET today
+  });
+  it('tile shows weekday and time within a week, month and day beyond', () => {
+    const now = new Date('2026-11-09T15:00:00Z');
+    expect(dateTile(new Date('2026-11-13T00:00:00Z'), now)).toEqual({ top: 'THU', main: '7 PM', long: 'Thursday, November 12 at 7 PM' });
+    expect(dateTile(new Date('2026-12-14T17:30:00Z'), now)).toEqual({ top: 'DEC', main: '14', long: 'Monday, December 14 at 12:30 PM' });
+    expect(dateTile(new Date('2026-10-01T23:00:00Z'), now).top).toBe('OCT');
+  });
+});
+
 describe('status helpers', () => {
   it('labels every status', () => {
     expect(STATUS_LABEL.in_review).toBe('In review');
@@ -52,12 +69,19 @@ describe('misc', () => {
     expect(greeting(new Date('2026-11-09T19:00:00Z'))).toBe('Good afternoon'); // 2 PM ET
     expect(greeting(new Date('2026-11-10T01:00:00Z'))).toBe('Good evening'); // 8 PM ET
   });
-  it('waveform is deterministic and in range', () => {
-    const a = waveformBars('abc');
-    expect(a).toHaveLength(60);
-    expect(waveformBars('abc')).toEqual(a);
-    expect(waveformBars('xyz')).not.toEqual(a);
-    for (const h of a) expect(h >= 12 && h <= 60).toBe(true);
+  it('peaks follow the loudness of the recording', () => {
+    const samples = Float32Array.from({ length: 6000 }, (_, i) => (i < 3000 ? 0.1 : 0.5) * Math.sin(i));
+    const p = computePeaks(samples);
+    expect(p).toHaveLength(PEAK_COUNT);
+    expect(Math.max(...p)).toBe(100);
+    expect(p[5]).toBeLessThan(30);
+    expect(p[50]).toBeGreaterThan(90);
+    for (const h of barHeights(p)) expect(h >= 6 && h <= 64).toBe(true);
+  });
+  it('silent, very short and unmeasured recordings still draw', () => {
+    expect(computePeaks(new Float32Array(1000))).toEqual(Array(PEAK_COUNT).fill(0));
+    expect(computePeaks(new Float32Array(3)).every(Number.isFinite)).toBe(true);
+    expect(new Set(barHeights(null)).size).toBe(1);
   });
   it('avatar tone is stable', () => {
     expect(avatarTone('member-1')).toBe(avatarTone('member-1'));
@@ -73,6 +97,7 @@ describe('public paths', () => {
     expect(isPublicPath('/')).toBe(false);
     expect(isPublicPath('/songs')).toBe(false);
     expect(isPublicPath('/upload')).toBe(false);
+    for (const p of ['/admin', '/welcome', '/discuss/general', '/api/audio/x', '/api/chart/x']) expect(isPublicPath(p)).toBe(false);
     expect(isPublicPath('/sign-in-evil')).toBe(false);
   });
 });

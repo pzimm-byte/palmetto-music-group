@@ -1,5 +1,5 @@
 /**
- * Sample data for Phase 1. Every name and song here is fictional sample content.
+ * Sample data. Every name and song here is fictional sample content.
  * Times are expressed as "hours ago" so relative labels stay meaningful whenever it is seeded.
  *
  * Edge cases covered on purpose (see CLAUDE.md):
@@ -19,6 +19,9 @@ export type SeedSong = {
   id: string; writer: string; title: string; key: string; tempo: number; status: SongStatus; hoursAgo: number;
   lyrics: string; focus: string; chart: string | null; chartPages: number | null; versions: SeedVersion[];
 };
+
+export type SeedAnnouncement = { title: string; details: string; body: string; author: string; inDays: number | null; at: string | null; hoursAgo: number; song: string | null; likes: string[]; replies: { author: string; body: string; hoursAgo: number }[] };
+export type SeedMessage = { channel: 'general' | 'lyrics-theology' | 'arranging'; author: string; body: string; hoursAgo: number };
 
 const DOMAIN = 'pbc-songwriters.test';
 const mk = (first: string, last: string, role: 'admin' | 'member' = 'member', active = true, local?: string): SeedMember => ({
@@ -188,12 +191,32 @@ export function buildSeed() {
     simple(sarah, 'Old Paths', 'G', 76, 'archived', 24 * 60, 2, 3),
   ];
 
+  const byTitle = (t: string) => songs.find((x) => x.title === t)!.id;
+
+  // The pinned one is next Thursday 7 PM (see seed.ts); the rest are offset from now in days.
   const announcement = {
     title: 'Writing night',
     details: 'Choir room · bring one song in progress',
     body: "This month's prompt: a hymn of lament that ends in hope.",
     author: paul.id,
   };
+  const announcements: SeedAnnouncement[] = [
+    { title: 'Song sharing lunch', details: 'Fellowship hall · after second service', body: "Three songs, fifteen minutes each. Tell Paul if you'd like a slot.", author: paul.id, inDays: 18, at: '12:30', hoursAgo: 50, song: null, likes: [sarah.id, marcus.id], replies: [] },
+    { title: '“Bread for the Journey” is ready for the band', details: '', body: 'Thank you for all the feedback on this one. The band will try it at rehearsal.', author: paul.id, inDays: null, at: null, hoursAgo: 72, song: byTitle('Bread for the Journey'), likes: [marcus.id, hannah.id, rachel.id], replies: [{ author: marcus.id, body: 'So grateful for how much better this got with your notes.', hoursAgo: 60 }] },
+    { title: 'Writing night: songs from the Psalms', details: 'Choir room', body: '', author: paul.id, inDays: -26, at: '19:00', hoursAgo: 24 * 33, song: null, likes: [], replies: [] },
+  ];
 
-  return { members, songs, announcement };
+  const messages: SeedMessage[] = [
+    { channel: 'general', author: paul.id, body: 'Welcome, everyone. Use this channel for anything that is not about one particular song.', hoursAgo: 24 * 9 },
+    { channel: 'general', author: hannah.id, body: 'Is anyone free to sing harmony on a demo this week? Takes about twenty minutes.', hoursAgo: 27 },
+    { channel: 'general', author: marcus.id, body: 'I can do Wednesday after small group.', hoursAgo: 26 },
+    { channel: 'general', author: marcus.id, body: 'I will bring the good microphone.', hoursAgo: 25.98 },
+    { channel: 'general', author: sarah.id, body: 'Two new songs went up this week. Please give them a listen before Thursday!', hoursAgo: 4 },
+    { channel: 'lyrics-theology', author: rachel.id, body: 'How do you all feel about “reckless” language for the love of God? I keep going back and forth on a line.', hoursAgo: 52 },
+    { channel: 'lyrics-theology', author: david.id, body: 'I would look for a word that says costly rather than careless. “Relentless” might carry it.', hoursAgo: 51 },
+    { channel: 'lyrics-theology', author: jonathan.id, body: 'Agreed with David.\n\nLuke 15 is a good place to test it: the father runs, but he is not careless. He has been watching the road the whole time.', hoursAgo: 47 },
+    { channel: 'arranging', author: marcus.id, body: 'Capo 2 in G works well for most of our guitar players if a song is in A.', hoursAgo: 80 },
+  ];
+
+  return { members, songs, announcement, announcements, messages };
 }

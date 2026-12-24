@@ -11,8 +11,8 @@ test.describe('Home', () => {
 
     const ann = page.getByRole('region', { name: 'Pinned announcement' });
     await expect(ann.getByRole('heading', { name: 'Writing night' })).toBeVisible();
-    await expect(ann.getByText('THU')).toBeVisible();
-    await expect(ann.getByText('7 PM')).toBeVisible();
+    await expect(ann.locator('.date-tile-day')).toBeVisible();
+    await expect(ann.getByText(/Thursday, .+ at 7 PM/)).toBeVisible();
     await expect(ann.getByRole('link', { name: /See all announcements/ })).toBeVisible();
 
     const rows = page.getByTestId('feedback-row');
@@ -35,8 +35,6 @@ test.describe('Home', () => {
     await page.getByTestId('feedback-row').filter({ hasText: 'Grace Upon Grace' }).click();
     await expect(page.getByRole('heading', { name: 'Grace Upon Grace' })).toBeVisible();
     await page.goto('/');
-    await page.getByRole('button', { name: 'Notifications' }).click();
-    await expect(page.getByText("You're all caught up.")).toBeVisible();
     await page.getByRole('link', { name: 'See all', exact: true }).click();
     await expect(page).toHaveURL(/status=in_review/);
   });
@@ -49,7 +47,8 @@ test.describe('Home', () => {
     await expect(page.getByRole('heading', { name: 'Songs' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Songs' })).toHaveAttribute('aria-current', 'page');
     await nav.getByRole('link', { name: 'Discuss' }).click();
-    await expect(page.getByText('Discuss is coming in a later update')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Channels' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Discuss' })).toHaveAttribute('aria-current', 'page');
     await expectTouchTargets(page);
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Upload a song' }).click();
     await expect(page.getByRole('heading', { name: 'New song' })).toBeVisible();

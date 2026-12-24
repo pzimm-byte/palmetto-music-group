@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { USERS, signIn, songId } from './helpers';
+import { USERS, expectNoHorizontalScroll, expectTouchTargets, signIn, songId } from './helpers';
 
 /** WCAG 2 AA (incl. 4.5:1 text contrast) on every screen, in this project's colour scheme. */
 async function audit(page: import('@playwright/test').Page) {
@@ -41,4 +41,35 @@ test('Song page writer view', async ({ page }) => {
   await signIn(page, USERS.paul);
   await page.goto(`/songs/${await songId('Every Promise')}`);
   await audit(page);
+});
+
+test('Announcements, Discuss and Profile', async ({ page }) => {
+  await signIn(page, USERS.marcus);
+  await page.getByRole('button', { name: /^Notifications/ }).click();
+  await audit(page);
+  for (const p of ['/announcements', '/announcements?show=past', '/discuss', '/discuss/general', '/profile']) {
+    await page.goto(p);
+    await audit(page);
+    await expectTouchTargets(page);
+    await expectNoHorizontalScroll(page);
+  }
+});
+
+test('Admin screens and forms', async ({ page }) => {
+  await signIn(page, USERS.paul);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.getByRole('button', { name: 'Turn off Marcus Bell' }).click();
+  await audit(page);
+  await expectTouchTargets(page);
+  await expectNoHorizontalScroll(page);
+  await page.goto('/announcements');
+  await page.getByRole('button', { name: 'New' }).click();
+  await audit(page);
+  await expectTouchTargets(page);
+  await page.goto(`/songs/${await songId('Every Promise')}/edit`);
+  await page.getByRole('button', { name: 'Delete song' }).click();
+  await audit(page);
+  await expectTouchTargets(page);
+  await expectNoHorizontalScroll(page);
 });

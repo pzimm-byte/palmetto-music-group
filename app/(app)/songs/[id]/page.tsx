@@ -51,12 +51,14 @@ export default async function SongPage({ params, searchParams }: { params: Promi
         status: song.status,
         chordChartName: song.chord_chart_name,
         chordChartPages: song.chord_chart_pages,
+        hasChart: !!song.chord_chart_key,
         writerFirst: song.writer_first,
         writerLast: song.writer_last,
         uploaded: formatShortDate(new Date(latest.created_at)),
       }}
       versions={versions.map((x) => ({ number: x.version_number, date: formatShortDate(new Date(x.created_at)) }))}
-      current={{ id: current.id, number: current.version_number, duration: current.duration_seconds, date: formatShortDate(new Date(current.created_at)) }}
+      current={{ id: current.id, number: current.version_number, duration: current.duration_seconds, date: formatShortDate(new Date(current.created_at)), hasAudio: !!current.audio_key, peaks: current.peaks }}
+      viewer={{ id: me.id, isAdmin: me.role === 'admin' }}
       latestNumber={latest.version_number}
       isWriter={isWriter}
       newCount={newCount}

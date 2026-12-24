@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { PASSWORD, USERS, db, expectNoHorizontalScroll, expectTouchTargets, signIn } from './helpers';
 
 test.describe('signed-out visitor', () => {
-  for (const path of ['/', '/songs', '/songs/64340c95-eccd-4fc8-9d77-c7f4068166d0', '/upload', '/profile']) {
+  for (const path of ['/', '/songs', '/songs/64340c95-eccd-4fc8-9d77-c7f4068166d0', '/upload', '/profile', '/admin', '/announcements', '/discuss/general', '/welcome']) {
     test(`is sent to Sign in from ${path}`, async ({ page }) => {
       await page.goto(path);
       await expect(page).toHaveURL(/\/sign-in/);

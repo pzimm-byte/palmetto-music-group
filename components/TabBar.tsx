@@ -5,18 +5,21 @@ import { usePathname } from 'next/navigation';
 import { Home, MessageCircle, Music, Plus, User } from 'lucide-react';
 
 const TABS = [
-  { href: '/', label: 'Home', Icon: Home, match: (p: string) => p === '/' },
+  { href: '/', label: 'Home', Icon: Home, match: (p: string) => p === '/' || p.startsWith('/announcements') },
   { href: '/songs', label: 'Songs', Icon: Music, match: (p: string) => p.startsWith('/songs') },
   { href: '/discuss', label: 'Discuss', Icon: MessageCircle, match: (p: string) => p.startsWith('/discuss') },
-  { href: '/profile', label: 'Profile', Icon: User, match: (p: string) => p.startsWith('/profile') },
+  { href: '/profile', label: 'Profile', Icon: User, match: (p: string) => p.startsWith('/profile') || p.startsWith('/admin') },
 ];
 
-export function TabBar() {
+export function TabBar({ unread }: { unread: number }) {
   const path = usePathname() ?? '/';
-  if (path.startsWith('/upload')) return null; // Upload has its own Cancel header, per the design
+  if (path.startsWith('/upload') || path.endsWith('/edit')) return null; // Upload has its own Cancel header, per the design
   const tab = (t: (typeof TABS)[number]) => (
     <Link key={t.href} href={t.href} className="tab" aria-current={t.match(path) ? 'page' : undefined}>
-      <t.Icon size={22} strokeWidth={2} aria-hidden="true" />
+      <span className="tab-icon">
+        <t.Icon size={22} strokeWidth={2} aria-hidden="true" />
+        {t.href === '/discuss' && unread > 0 && <span className="unread-dot" data-testid="discuss-unread" />}
+      </span>
       {t.label}
     </Link>
   );

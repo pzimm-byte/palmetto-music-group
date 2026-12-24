@@ -1,13 +1,17 @@
 import { expect, type Page } from '@playwright/test';
 import { Client } from 'pg';
+import { wavFile } from '../../scripts/demo-audio';
 
 export const DB_URL = process.env.E2E_DATABASE_URL ?? 'postgres://postgres@127.0.0.1:5433/pbc_e2e';
+export const STORAGE_DIR = process.env.E2E_STORAGE_DIR ?? '.storage-e2e';
 export const PASSWORD = 'e2e-demo-password';
 
 export const USERS = {
   paul: 'paul@pbc-songwriters.test', // admin; writer of "Every Promise" and "Come, Weary Ones"
   sarah: 'sarah.mitchell@pbc-songwriters.test', // writer of "Grace Upon Grace"
   marcus: 'marcus.bell@pbc-songwriters.test', // plain member
+  rachel: 'rachel.lin@pbc-songwriters.test', // plain member with songs
+  jonathan: 'jonathan@pbc-songwriters.test', // very long name
   emily: 'emily.grace@pbc-songwriters.test', // inactive
 };
 
@@ -42,6 +46,7 @@ export async function expectTouchTargets(page: Page) {
     for (const el of els) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
+      if (el.classList.contains('inline-link')) continue; // links inside a sentence are exempt (WCAG 2.5.8)
       const st = getComputedStyle(el);
       if (st.visibility === 'hidden' || st.display === 'none') continue;
       if (el.classList.contains('rate-dot')) {
@@ -50,7 +55,7 @@ export async function expectTouchTargets(page: Page) {
       }
       // Waveform dots: 44px tall; width shrinks only when another dot is closer than 44px.
       if (el.classList.contains('marker') && r.height >= 44) continue;
-      if ((el as HTMLInputElement).type === 'radio' && el.closest('label.radio-card')) continue; // whole card is the target
+      if (['radio', 'checkbox'].includes((el as HTMLInputElement).type) && el.closest('label.radio-card')) continue; // whole card is the target
       if (r.width < 44 || r.height < 44) out.push(`${el.tagName}.${el.className} "${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return out;
@@ -63,21 +68,7 @@ export async function expectNoHorizontalScroll(page: Page) {
   expect(overflow, 'page scrolls sideways').toBeLessThanOrEqual(0);
 }
 
+/** A steady tone, `seconds` long. */
 export function wav(seconds = 2, sampleRate = 8000): Buffer {
-  const samples = seconds * sampleRate;
-  const buf = Buffer.alloc(44 + samples * 2);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + samples * 2, 4);
-  buf.write('WAVEfmt ', 8);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) buf.writeInt16LE(Math.round(3000 * Math.sin((i / sampleRate) * 2 * Math.PI * 220)), 44 + i * 2);
-  return buf;
+  return wavFile(Float32Array.from({ length: seconds * sampleRate }, (_, i) => 0.3 * Math.sin((i / sampleRate) * 2 * Math.PI * 220)), sampleRate);
 }

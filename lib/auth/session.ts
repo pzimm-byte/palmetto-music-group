@@ -13,6 +13,7 @@ export type Member = {
   last_name: string;
   email: string;
   role: 'admin' | 'member';
+  must_change_password: boolean;
 };
 
 /** Email of the signed-in auth user, or null. */
@@ -35,7 +36,7 @@ async function sessionEmail(): Promise<string | null> {
 
 export async function memberByEmail(email: string): Promise<Member | null> {
   return one<Member>(
-    'select id, first_name, last_name, email, role from members where lower(email) = lower($1) and active',
+    'select id, first_name, last_name, email, role, must_change_password from members where lower(email) = lower($1) and active',
     [email],
   );
 }
@@ -53,5 +54,11 @@ export const currentMember = cache(async (): Promise<Member | null> => {
 export async function requireMember(): Promise<Member> {
   const m = await currentMember();
   if (!m) redirect('/sign-in');
+  return m;
+}
+
+export async function requireAdmin(): Promise<Member> {
+  const m = await requireMember();
+  if (m.role !== 'admin') redirect('/');
   return m;
 }

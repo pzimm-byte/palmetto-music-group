@@ -4,10 +4,11 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { randomBytes } from 'node:crypto';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
-import { one, query } from '@/lib/db';
+import { one, pool, query, tx } from '@/lib/db';
+import { MIN_PASSWORD, passwordMatches, setPassword } from './accounts';
 import { authMode, cookieSecret } from './mode';
 import { neonAuth } from './neon';
-import { memberByEmail } from './session';
+import { memberByEmail, requireMember } from './session';
 import { LOCAL_SESSION_COOKIE, LOCAL_SESSION_MAX_AGE, signLocalSession } from './local-session';
 
 export type FormState = { error?: string; message?: string } | null;
@@ -101,7 +102,7 @@ export async function resetPasswordAction(_prev: FormState, form: FormData): Pro
   const password = String(form.get('password') ?? '');
   const confirm = String(form.get('confirm') ?? '');
   if (!token) return { error: 'This reset link is missing its code. Request a new link.' };
-  if (password.length < 8) return { error: 'Use at least 8 characters.' };
+  if (password.length < MIN_PASSWORD) return { error: 'Use at least 8 characters.' };
   if (password !== confirm) return { error: "The two passwords don't match." };
 
   if (authMode() === 'local') {
@@ -120,4 +121,27 @@ export async function resetPasswordAction(_prev: FormState, form: FormData): Pro
   const { error } = await neonAuth().resetPassword({ newPassword: password, token });
   if (error) return { error: 'This reset link has expired or was already used. Request a new link.' };
   redirect('/sign-in?reset=1');
+}
+
+/** Change password from Profile, or replace the temporary password at first sign-in. */
+export async function changePasswordAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const me = await requireMember();
+  const current = String(form.get('current') ?? '');
+  const password = String(form.get('password') ?? '');
+  const confirm = String(form.get('confirm') ?? '');
+  if (!(await passwordMatches(pool(), me.email, current))) return { error: "That isn't your current password." };
+  if (password.length < MIN_PASSWORD) return { error: 'Use at least 8 characters.' };
+  if (password !== confirm) return { error: "The two passwords don't match." };
+  if (password === current) return { error: 'Choose a password that is different from the current one.' };
+  await tx(async (c) => {
+    await setPassword(c, { email: me.email, name: `${me.first_name} ${me.last_name}` }, password);
+    await c.query('update members set must_change_password = false where id = $1', [me.id]);
+  });
+  // Every device is signed out by the change; sign this one back in with the new password.
+  if (authMode() === 'neon') {
+    const { error } = await neonAuth().signIn.email({ email: me.email, password });
+    if (error) redirect('/sign-in?reset=1');
+  }
+  if (me.must_change_password) redirect('/');
+  return { message: 'Your password was changed.' };
 }

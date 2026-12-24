@@ -32,7 +32,10 @@ export type Announcement = { id: string; title: string; details: string; body: s
 
 export async function pinnedAnnouncement(): Promise<Announcement | null> {
   return one<Announcement>(
-    'select id, title, details, body, event_at from announcements where pinned order by created_at desc limit 1',
+    // A pinned meeting drops off Home a few hours after it happens.
+    `select id, title, details, body, event_at from announcements
+      where pinned and (event_at is null or event_at > now() - interval '3 hours')
+      order by event_at asc nulls last, created_at desc limit 1`,
   );
 }
 
@@ -127,13 +130,14 @@ export type SongDetail = {
   status: SongStatus;
   chord_chart_name: string | null;
   chord_chart_pages: number | null;
+  chord_chart_key: string | null;
   created_at: Date;
   writer_id: string;
   writer_first: string;
   writer_last: string;
 };
 
-export type Version = { id: string; version_number: number; duration_seconds: number; created_at: Date; notes: string };
+export type Version = { id: string; version_number: number; duration_seconds: number; created_at: Date; notes: string; audio_key: string | null; peaks: number[] | null };
 
 export type CommentNode = {
   id: string;
@@ -167,7 +171,7 @@ export async function songDetail(id: string): Promise<SongDetail | null> {
 
 export async function songVersions(songId: string): Promise<Version[]> {
   return query<Version>(
-    'select id, version_number, duration_seconds, created_at, notes from song_versions where song_id = $1 order by version_number asc',
+    'select id, version_number, duration_seconds, created_at, notes, audio_key, peaks from song_versions where song_id = $1 order by version_number asc',
     [songId],
   );
 }

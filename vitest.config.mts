@@ -12,5 +12,6 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30000,
+    fileParallelism: false, // database tests rebuild the same schema
   },
 });

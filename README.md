@@ -1,39 +1,50 @@
 # PBC Songwriters
 
-Private, invite-only, mobile-first web app for Palmetto Baptist Church's songwriting group: upload songs, listen, and leave timestamped feedback. See [`SPEC.md`](SPEC.md) and [`CLAUDE.md`](CLAUDE.md).
+Private, invite-only, mobile-first web app for Palmetto Baptist Church's songwriting group: share recordings, listen, leave timestamped feedback, and talk about songs together. See [`SPEC.md`](SPEC.md) and [`CLAUDE.md`](CLAUDE.md).
 
-Stack: Next.js (App Router) + TypeScript · Neon Postgres · Neon Auth (admin-created accounts only) · Vercel · Playwright.
+Stack: Next.js (App Router) + TypeScript · Neon Postgres · Neon Auth (admin-created accounts only) · S3-compatible private storage · Vercel · Playwright.
 
 The earlier static marketing mockup lives in [`mockup/`](mockup/) and is still published to GitHub Pages.
 
-## Phase 1 (this branch)
+## Going live
 
-- Screens: Sign in (+ forgot / reset password), Home, Song library, Song page (member and writer views), Upload song. Light and dark mode follow the device setting.
-- Real database tables (`db/migrations/001_init.sql`) and a seed script with sample members, songs, versions, comments, reactions, ratings and an announcement.
-- Sign-in: Neon Auth email + password. Public sign-up is disabled in Neon Auth **and** blocked in the app; a session is only accepted if its email belongs to an active row in `members`.
-- Phase 1 has no audio files yet (Cloudflare R2 is Phase 2). The player runs a real-time playhead over the version's length; Upload reads the chosen file's length/size in the browser and saves the song/version rows.
+1. **Database.** Set `DATABASE_URL` to the Neon connection string and run `npm run db:migrate`. It is safe to run again.
+2. **Storage.** Create a private bucket in Neon Object Storage and a read/write credential for it. Fill in the `S3_*` variables. With another provider, also allow `PUT` with the `content-type` header from the app's address in the bucket's CORS rules.
+3. **Vercel.** Import this repository and add these environment variables: `DATABASE_URL`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET` (32+ characters), `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `STORAGE_LIMIT_GB` if it is not 10.
+4. **Neon Auth.** Add the Vercel address as a trusted domain, so password-reset links work.
+5. **First admin.** Run `npm run admin:create -- "First" "Last" you@example.com`. It prints a temporary password. Add everyone else from Profile > Admin.
 
-## Setup
+Don't run `db:seed` on the live database: it adds fictional members and songs.
+
+## Local development
+
+Everything runs offline, with no Neon, Vercel or storage account:
 
 ```bash
-cp .env.example .env.local   # fill in DATABASE_URL, NEON_AUTH_BASE_URL, NEON_AUTH_COOKIE_SECRET, SEED_PASSWORD
+cp .env.example .env.local
+bash scripts/dev/pg.sh pbc_dev     # throwaway Postgres on 127.0.0.1:5433
+```
+
+In `.env.local` set `DATABASE_URL=postgres://postgres@127.0.0.1:5433/pbc_dev`, `AUTH_MODE=local`, `STORAGE_MODE=local`, a `NEON_AUTH_COOKIE_SECRET` and a `SEED_PASSWORD`. Then:
+
+```bash
 npm install
-npm run db:migrate
-npm run db:seed
+npm run db:migrate -- --local-auth
+npm run db:seed -- --demo-audio    # sample members and songs, with playable stand-in recordings
 npm run dev
 ```
 
-Vercel environment variables: `DATABASE_URL`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET` (32+ chars). Never set `AUTH_MODE=local` on Vercel (the app refuses to start that way).
+Sign in as `paul@pbc-songwriters.test` (admin) or `marcus.bell@pbc-songwriters.test` with your `SEED_PASSWORD`. Password-reset links are printed to the server console. Both `local` modes are refused on Vercel.
 
-### Offline development
+## How files work
 
-`AUTH_MODE=local` runs against a local Postgres without the Neon Auth service. It checks the same `neon_auth.user` / `neon_auth.account` rows with Better Auth's own password hashing and keeps the session in a signed cookie. Create the local copy of those tables with `npm run db:migrate -- --local-auth`. Password-reset links are printed to the server console.
+The browser sends a recording straight to the bucket with a signed link that lasts 30 minutes, so large files never pass through the app. Playing goes through `/api/audio/[versionId]`, which checks membership and redirects to a signed link that lasts two hours. The bucket itself stays private.
 
 ## Tests
 
 ```bash
-TEST_DATABASE_URL=postgres://... npm test     # unit + schema tests
-E2E_DATABASE_URL=postgres://... npm run build && npm run test:e2e
+TEST_DATABASE_URL=postgres://... npm test     # unit + database tests (rebuilds that database)
+npm run build && E2E_DATABASE_URL=postgres://... npm run test:e2e
 ```
 
-Playwright runs every screen at 390 px and 1280 px in light and dark mode, including: failed sign-in, signed-out visitors, inactive members, a song with 0 comments, 22 versions, 34 comments, long names and comments, touch targets ≥ 44 px, no sideways scrolling, and an axe WCAG 2 AA audit (4.5:1 contrast) of every screen.
+Playwright runs every screen at 390 px and 1280 px in light and dark mode: failed sign-in, signed-out visitors, inactive members, real uploads and playback, file privacy, admin tools, 0 comments, 22 versions, 30+ comments, long names and messages, touch targets of at least 44 px, no sideways scrolling, and an axe WCAG 2 AA audit.

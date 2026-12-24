@@ -2,26 +2,17 @@ import Link from 'next/link';
 import { ArrowRight, Pin } from 'lucide-react';
 import { requireMember } from '@/lib/auth/session';
 import { pinnedAnnouncement, recentActivity, songsNeedingFeedback } from '@/lib/data/queries';
-import { formatTime, greeting, timeAgo } from '@/lib/format';
-import { Avatar, FeedbackRowCard } from '@/components/bits';
+import { dateTile, formatTime, greeting } from '@/lib/format';
+import { Avatar, DateTile, FeedbackRowCard } from '@/components/bits';
+import { Ago } from '@/components/ui';
+import { notifications } from '@/lib/data/community';
 import { NotificationBell } from '@/components/NotificationBell';
 
 export const metadata = { title: 'Home' };
 
-const TZ = 'America/New_York';
-
-function dateTile(d: Date) {
-  const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ }).format(d).toUpperCase();
-  const parts = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ }).formatToParts(d);
-  const hour = parts.find((p) => p.type === 'hour')?.value ?? '';
-  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
-  const ampm = (parts.find((p) => p.type === 'dayPeriod')?.value ?? '').toUpperCase();
-  return { day, time: `${hour}${minute === '00' ? '' : ':' + minute} ${ampm}` };
-}
-
 export default async function HomePage() {
   const me = await requireMember();
-  const [announcement, feedback, activity] = await Promise.all([pinnedAnnouncement(), songsNeedingFeedback(me), recentActivity()]);
+  const [announcement, feedback, activity, notices] = await Promise.all([pinnedAnnouncement(), songsNeedingFeedback(me), recentActivity(), notifications(me)]);
   const tile = announcement?.event_at ? dateTile(new Date(announcement.event_at)) : null;
 
   return (
@@ -31,10 +22,10 @@ export default async function HomePage() {
           <div className="eyebrow">Palmetto Baptist Church</div>
           <h1 className="screen-title">Songwriters</h1>
           <p className="meta break">
-            {greeting(new Date(), TZ)}, {me.first_name}
+            {greeting()}, {me.first_name}
           </p>
         </div>
-        <NotificationBell />
+        <NotificationBell notices={JSON.parse(JSON.stringify(notices))} />
       </header>
 
       <main className="stack gap-22" style={{ paddingTop: 4 }}>
@@ -45,17 +36,12 @@ export default async function HomePage() {
               Pinned announcement
             </div>
             <div className="row" style={{ gap: 14 }}>
-              {tile && (
-                <div className="date-tile" aria-hidden="true">
-                  <span className="date-tile-day">{tile.day}</span>
-                  <span className="date-tile-time">{tile.time}</span>
-                </div>
-              )}
+              {tile && <DateTile tile={tile} brand />}
               <div className="min0 stack" style={{ gap: 2 }}>
                 <h2 style={{ fontWeight: 700, fontSize: 18, lineHeight: 1.25 }} className="break">
                   {announcement.title}
                 </h2>
-                {announcement.details && <p className="meta break">{announcement.details}</p>}
+                {(tile || announcement.details) && <p className="meta break">{[tile?.long, announcement.details].filter(Boolean).join(' · ')}</p>}
               </div>
             </div>
             {announcement.body && (
@@ -107,7 +93,7 @@ export default async function HomePage() {
                       )}
                       <b>{a.song_title}</b>
                       <br />
-                      <span className="activity-when">{timeAgo(new Date(a.at))}</span>
+                      <span className="activity-when"><Ago at={a.at} /></span>
                     </Link>
                   </li>
                 );

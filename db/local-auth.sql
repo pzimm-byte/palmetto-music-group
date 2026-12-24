@@ -7,7 +7,7 @@ create table if not exists neon_auth."user" (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   email text not null unique,
-  "emailVerified" boolean not null default false,
+  "emailVerified" boolean not null,
   image text,
   "createdAt" timestamptz not null default now(),
   "updatedAt" timestamptz not null default now(),
@@ -23,7 +23,15 @@ create table if not exists neon_auth.account (
   "userId" uuid not null references neon_auth."user"(id) on delete cascade,
   password text,
   "createdAt" timestamptz not null default now(),
-  "updatedAt" timestamptz not null default now()
+  "updatedAt" timestamptz not null -- no default, exactly like Neon Auth
+);
+create table if not exists neon_auth.session (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique,
+  "userId" uuid not null references neon_auth."user"(id) on delete cascade,
+  "expiresAt" timestamptz not null,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null
 );
 create table if not exists neon_auth.verification (
   id uuid primary key default gen_random_uuid(),

@@ -10,28 +10,16 @@ Paul creates every account. There is no public sign-up.
 
 ---
 
-## Phase 1 — scope
+## Phases
 
-Deliver a working app shell with real sign-in, real database tables, and the designed screens running on seeded sample data. Real audio upload (Cloudflare R2) is Phase 2.
-
-**In scope**
-
-- Next.js (App Router) + TypeScript, deployed to a Vercel preview.
-- Neon Postgres tables (see Data model) plus a seed script with sample songs, versions, comments, ratings and members.
-- Sign-in with admin-created accounts only (Neon Auth): email + password, forgot-password flow, no sign-up page.
-- Screens: Home, Song library, Song page (member view and writer view), Upload song. Light and dark mode following the device setting.
-- Song page interactions against seeded data: play/pause with a moving playhead, skip ±10 s, tap a timestamp or waveform dot to jump, version switching, drag-to-pin, posting a comment, replies, thumbs-up, ratings, Lyrics and Chord chart tabs.
-
-**Out of scope for Phase 1:** real file upload/storage, Announcements, Discussion, Profile and Admin screens, notifications.
-
-**Acceptance criteria**
-
-- [ ] Only seeded accounts can sign in; signed-out visitors are sent to Sign in
-- [ ] Every screen matches the design at 390 px phone width and works at 1280 px laptop width
-- [ ] Dark mode follows the device setting and uses the dark tokens below
-- [ ] A posted comment is saved with the member's name, its pinned time (or none) and its version
-- [ ] Writers see writer tools on their own songs only
-- [ ] All touch targets ≥ 44 px; text meets 4.5:1 contrast in both modes
+| Phase | What it covers | Built |
+| --- | --- | --- |
+| 1 | Sign-in, database, Home, Song library, Song page, Upload screen | Yes |
+| 2 | Real recordings and chord charts: private storage, direct upload, streaming playback, waveforms measured from the audio | Yes |
+| 3 | Edit and delete songs, delete comments, notifications | Yes |
+| 4 | Announcements (with replies and likes), Discuss channels | Yes |
+| 5 | Profile, Admin (members, comment moderation, storage meter), Add to Home Screen | Yes |
+| Later | Email notifications, direct messages, public songbook | No |
 
 ---
 
@@ -74,6 +62,25 @@ Same page on the writer's own song, plus a dark "YOUR SONG" card under the title
 - Audio drop zone: "Choose audio file", MP3 or M4A recommended, up to 100 MB, WAV allowed with a size warning. Progress bar showing MB uploaded.
 - Fields in order: Song title · Key + Tempo (BPM) side by side · Lyrics · Feedback focus (placeholder "What feedback are you looking for?", helper "Shown above the player so listeners know what to listen for.") · Chord chart PDF (optional) · Status (In review / Draft).
 - "Share song" button, centered, not full width.
+
+### Announcements
+
+- Upcoming and Past lists; the pinned one is first and also shows on Home until a few hours after it happens.
+- Admins add, edit, pin and delete, and can link a song. Members like and reply.
+
+### Discuss
+
+- Three channels: General, Lyrics & Theology, Arranging. Unread counts, and a dot on the tab bar.
+- Plain text messages with tappable links. New messages appear within about ten seconds. Members delete their own; admins delete any.
+
+### Notifications
+
+- The bell on Home lists comments and replies on your songs and comments, new versions in review, and announcements from the last 30 days. Worked out from existing records, so nothing ties an anonymous comment to a person.
+
+### Profile and Admin
+
+- Profile: your songs, change password, sign out.
+- Admin (admins only): add and edit members, reset passwords, turn accounts off and on, delete comments, storage meter. New members get a one-time temporary password and must choose their own at first sign-in.
 
 ### Anonymous comments
 
@@ -142,19 +149,22 @@ Reusable components: pill button (primary / outline / brand), status tag (In rev
 | App | Next.js (App Router) + TypeScript on Vercel |
 | Database | Neon Postgres |
 | Sign-in | Neon Auth, admin-created accounts only |
-| Audio (Phase 2) | Cloudflare R2, direct browser upload via short-lived signed URLs; playback via signed URLs |
-| Player | WaveSurfer.js |
+| Files | A private S3-compatible bucket: Neon Object Storage (already on the Neon project) or Cloudflare R2. Direct browser upload and playback through short-lived signed URLs |
+| Player | The browser's own audio element, with a waveform measured once at upload. WaveSurfer.js was dropped because it downloads the whole recording before drawing |
 | Tests | Playwright (phone + laptop sizes, light + dark) and unit tests |
 
 | Table | Key fields |
 | --- | --- |
-| members | id, first_name, last_name, email, role (admin / member), active |
-| songs | id, writer_id, title, key, tempo, lyrics, feedback_focus, status, created_at |
-| song_versions | id, song_id, version_number, audio_key, duration_seconds, file_size, notes, created_at |
+| members | id, first_name, last_name, email, role (admin / member), active, must_change_password, notifications_seen_at |
+| songs | id, writer_id, title, key, tempo, lyrics, feedback_focus, status, chord_chart_key / name / size, created_at |
+| song_versions | id, song_id, version_number, audio_key, duration_seconds, file_size, peaks, notes, created_at |
 | comments | id, version_id, author_id (null when anonymous), parent_id, timestamp_seconds (null = whole song), body, created_at |
 | comment_reactions | comment_id, member_id |
 | ratings | version_id, member_id, melody, lyrics, singability, theology (1–5) |
-| announcements | id, author_id, title, body, event_at, pinned, created_at |
+| announcements | id, author_id, song_id, title, details, body, event_at, pinned, created_at |
+| announcement_reactions, announcement_replies | announcement_id, member / author, body |
+| channels, messages, channel_reads | Discuss channels, their messages, and when each member last read them |
+| pending_uploads | Files sent but not yet shared; cleared after a day |
 
 Status values: `draft`, `in_review`, `review_complete`, `archived`.
 

@@ -6,6 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
  * seeded E2E_DATABASE_URL (see tests/e2e/global-setup.ts).
  */
 const PORT = Number(process.env.E2E_PORT ?? 3200);
+const STORAGE_DIR = process.env.E2E_STORAGE_DIR ?? '.storage-e2e';
 const DB = process.env.E2E_DATABASE_URL ?? 'postgres://postgres@127.0.0.1:5433/pbc_e2e';
 
 export default defineConfig({
@@ -30,6 +31,8 @@ export default defineConfig({
     env: {
       DATABASE_URL: DB,
       AUTH_MODE: 'local',
+      STORAGE_MODE: 'local',
+      STORAGE_DIR,
       NEON_AUTH_COOKIE_SECRET: 'e2e-cookie-secret-0123456789-abcdefghijklmnop',
     },
   },

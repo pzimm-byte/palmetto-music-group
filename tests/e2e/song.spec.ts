@@ -205,8 +205,11 @@ test.describe('Song page — member view', () => {
     await expect(page.getByRole('tabpanel')).toContainText('Grace upon grace, like a river flowing');
     await page.getByRole('tab', { name: 'Chord chart' }).click();
     await expect(page.getByRole('tabpanel')).toContainText('grace-upon-grace-chart.pdf');
-    await page.getByRole('button', { name: 'Open' }).click();
-    await expect(page.getByRole('tabpanel')).toContainText('next phase');
+    const href = await page.getByRole('tabpanel').getByRole('link', { name: /Open/ }).getAttribute('href');
+    const pdf = await page.request.get(href!);
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()['content-type']).toBe('application/pdf');
+    expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
     await open(page, 'Morning Mercies');
     await page.getByRole('tab', { name: 'Chord chart' }).click();
     await expect(page.getByRole('tabpanel')).toContainText('No chord chart attached yet');

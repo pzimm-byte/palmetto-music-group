@@ -3,7 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { one, query, tx } from '@/lib/db';
 import { requireMember } from '@/lib/auth/session';
-import { MAX_AUDIO_BYTES } from '@/lib/format';
+import { MAX_AUDIO_BYTES, MAX_CHART_BYTES, PEAK_COUNT, isStatus, type SongStatus } from '@/lib/format';
+import { deleteFiles, fileSize, uploadUrl } from '@/lib/storage';
+import { contentTypeFor, isStorageKey, newKey, type UploadKind } from '@/lib/storage/keys';
+import type { PoolClient } from 'pg';
 import { isUuid } from './queries';
 
 export type ActionResult = { ok: true; id?: string; at?: number | null } | { ok: false; error: string };
@@ -115,6 +118,105 @@ export async function setReviewComplete(input: { songId: string; complete: boole
   return { ok: true };
 }
 
+/** Removes a comment (and its replies). Members may remove their own; admins may remove any, including anonymous ones. */
+export async function deleteComment(commentId: string): Promise<ActionResult> {
+  const me = await requireMember();
+  if (!isUuid(commentId)) return { ok: false, error: 'That comment no longer exists.' };
+  const row = await one<{ author_id: string | null; song_id: string }>(
+    'select c.author_id, v.song_id from comments c join song_versions v on v.id = c.version_id where c.id = $1',
+    [commentId],
+  );
+  if (!row) return { ok: false, error: 'That comment no longer exists.' };
+  if (me.role !== 'admin' && row.author_id !== me.id) return { ok: false, error: 'You can only delete your own comments.' };
+  await query('delete from comments where id = $1', [commentId]);
+  revalidatePath(`/songs/${row.song_id}`);
+  revalidatePath('/');
+  return { ok: true };
+}
+
+const LIMITS: Record<UploadKind, { bytes: number; error: string; type: string }> = {
+  audio: { bytes: MAX_AUDIO_BYTES, error: 'Audio files can be up to 100 MB.', type: 'Choose an MP3, M4A or WAV audio file.' },
+  chart: { bytes: MAX_CHART_BYTES, error: 'Chord charts can be up to 20 MB.', type: 'Chord charts need to be a PDF.' },
+};
+
+/** Step 1 of an upload: hands the browser a short-lived link to send one file straight to storage. */
+export async function startUpload(input: { kind: UploadKind; fileName: string; size: number }): Promise<
+  { ok: true; key: string; url: string; contentType: string } | { ok: false; error: string }
+> {
+  const me = await requireMember();
+  const limit = LIMITS[input.kind];
+  if (!limit) return { ok: false, error: 'Unknown file.' };
+  if (!contentTypeFor(input.kind, String(input.fileName))) return { ok: false, error: limit.type };
+  const size = Math.round(Number(input.size));
+  if (!(size > 0)) return { ok: false, error: 'That file is empty.' };
+  if (size > limit.bytes) return { ok: false, error: limit.error };
+
+  // Files that were sent but never shared are cleaned up after a day.
+  const stale = await query<{ key: string }>(`delete from pending_uploads where created_at < now() - interval '1 day' returning key`);
+  await deleteFiles(stale.map((r) => r.key));
+
+  const key = newKey(input.kind, input.fileName);
+  try {
+    const link = await uploadUrl(key);
+    await query('insert into pending_uploads (key, member_id, kind, size) values ($1, $2, $3, $4)', [key, me.id, input.kind, size]);
+    return { ok: true, key, ...link };
+  } catch (e) {
+    console.error('startUpload failed', e);
+    return { ok: false, error: "File storage isn't available right now. Try again in a few minutes." };
+  }
+}
+
+/** Throws away a file the member picked and then replaced or removed. */
+export async function discardUpload(key: string): Promise<void> {
+  const me = await requireMember();
+  const rows = await query<{ key: string }>('delete from pending_uploads where key = $1 and member_id = $2 returning key', [key, me.id]);
+  await deleteFiles(rows.map((r) => r.key));
+}
+
+/** Confirms the file really arrived, belongs to this member and is within the limit. Returns its true size. */
+async function arrived(key: unknown, kind: UploadKind, memberId: string): Promise<{ ok: true; key: string; size: number } | { ok: false; error: string }> {
+  if (typeof key !== 'string' || !isStorageKey(key)) return { ok: false, error: kind === 'audio' ? 'Choose an audio file first.' : 'Attach the chord chart again.' };
+  const mine = await one('select 1 from pending_uploads where key = $1 and member_id = $2 and kind = $3', [key, memberId, kind]);
+  const size = mine ? await fileSize(key) : null;
+  if (!size) return { ok: false, error: "That file didn't finish uploading. Choose it again." };
+  if (size > LIMITS[kind].bytes) {
+    await discardUpload(key);
+    return { ok: false, error: LIMITS[kind].error };
+  }
+  return { ok: true, key, size };
+}
+
+class Refused extends Error {}
+
+/** Marks the file as used. Fails if a second tap already used it, so one upload never becomes two versions. */
+async function claim(c: PoolClient, key: string, memberId: string) {
+  const r = await c.query('delete from pending_uploads where key = $1 and member_id = $2', [key, memberId]);
+  if (!r.rowCount) throw new Refused('That file was already shared.');
+}
+
+async function refusable(fn: () => Promise<ActionResult>): Promise<ActionResult> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Refused) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+function cleanTempo(raw: unknown): number | null | 'bad' {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const t = Math.round(Number(raw));
+  return t >= 20 && t <= 300 ? t : 'bad';
+}
+
+function cleanPeaks(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length !== PEAK_COUNT) return null;
+  const out = raw.map((n) => Math.round(Number(n)));
+  return out.every((n) => n >= 0 && n <= 100) ? out : null;
+}
+
+const cleanText = (raw: unknown, max: number) => (typeof raw === 'string' ? raw.trim().slice(0, max) : '');
+
 export type UploadInput = {
   mode: 'song' | 'version';
   songId?: string;
@@ -125,64 +227,141 @@ export type UploadInput = {
   feedbackFocus?: string;
   status?: 'in_review' | 'draft';
   durationSeconds: number;
-  fileSize: number;
   fileName: string;
-  chordChartName?: string | null;
+  audioKey: string;
+  peaks: number[] | null;
+  chart?: { key: string; name: string } | null;
 };
 
-/**
- * Phase 1: records the song/version in Postgres. The audio itself stays in the
- * browser; Phase 2 uploads it to Cloudflare R2 and stores `audio_key`.
- */
+/** Step 2: attaches the uploaded file(s) to a new song or a new version. */
 export async function shareSong(input: UploadInput): Promise<ActionResult> {
   const me = await requireMember();
   const duration = Math.round(Number(input.durationSeconds));
-  if (!Number.isFinite(duration) || duration < 1 || duration > 60 * 60) return { ok: false, error: 'Choose an audio file first.' };
-  if (!(input.fileSize > 0) || input.fileSize > MAX_AUDIO_BYTES) return { ok: false, error: 'Audio files can be up to 100 MB.' };
+  if (!Number.isFinite(duration) || duration < 1) return { ok: false, error: 'Choose an audio file first.' };
+  if (duration > 60 * 60) return { ok: false, error: 'Recordings can be up to an hour long.' };
   const status = input.status === 'draft' ? 'draft' : 'in_review';
-  const tempo = input.tempo === null || input.tempo === undefined || Number.isNaN(Number(input.tempo)) ? null : Math.round(Number(input.tempo));
-  if (tempo !== null && (tempo < 20 || tempo > 300)) return { ok: false, error: 'Tempo should be between 20 and 300 BPM.' };
+  const tempo = cleanTempo(input.tempo);
+  if (tempo === 'bad') return { ok: false, error: 'Tempo should be between 20 and 300 BPM.' };
+  const version = input.mode === 'version';
+  if (version && (!input.songId || !isUuid(input.songId))) return { ok: false, error: 'Choose which song this is a new version of.' };
+  const title = cleanText(input.title, 1000);
+  if (!version && !title) return { ok: false, error: 'Give the song a title.' };
+  if (!version && title.length > 120) return { ok: false, error: 'Keep the title under 120 characters.' };
 
-  if (input.mode === 'version') {
-    if (!input.songId || !isUuid(input.songId)) return { ok: false, error: 'Choose which song this is a new version of.' };
-    const result = await tx(async (c) => {
-      const s = await c.query<{ writer_id: string }>('select writer_id from songs where id = $1 for update', [input.songId]);
-      if (!s.rows[0]) return { ok: false as const, error: 'Song not found.' };
-      if (s.rows[0].writer_id !== me.id) return { ok: false as const, error: 'You can only add versions to your own songs.' };
-      const next = await c.query<{ n: number }>('select coalesce(max(version_number), 0)::int + 1 as n from song_versions where song_id = $1', [input.songId]);
-      await c.query('insert into song_versions (song_id, version_number, duration_seconds, file_size, notes) values ($1, $2, $3, $4, $5)', [
-        input.songId, next.rows[0].n, duration, input.fileSize, input.fileName.slice(0, 200),
-      ]);
-      const sets: string[] = ['status = $2'];
-      const params: unknown[] = [input.songId, status];
-      if (input.feedbackFocus?.trim()) { params.push(input.feedbackFocus.trim().slice(0, 1000)); sets.push(`feedback_focus = $${params.length}`); }
-      if (input.lyrics?.trim()) { params.push(input.lyrics.trim().slice(0, 20000)); sets.push(`lyrics = $${params.length}`); }
-      if (input.key?.trim()) { params.push(input.key.trim().slice(0, 12)); sets.push(`key = $${params.length}`); }
-      if (tempo !== null) { params.push(tempo); sets.push(`tempo = $${params.length}`); }
-      if (input.chordChartName) { params.push(input.chordChartName.slice(0, 200)); sets.push(`chord_chart_name = $${params.length}`); }
-      await c.query(`update songs set ${sets.join(', ')} where id = $1`, params);
-      return { ok: true as const, id: input.songId };
-    });
-    if (result.ok) { revalidatePath('/songs'); revalidatePath('/'); revalidatePath(`/songs/${input.songId}`); }
-    return result;
+  const audio = await arrived(input.audioKey, 'audio', me.id);
+  if (!audio.ok) return audio;
+  const chart = input.chart ? await arrived(input.chart.key, 'chart', me.id) : null;
+  if (chart && !chart.ok) return chart;
+  const chartName = cleanText(input.chart?.name, 200) || 'chord-chart.pdf';
+  const peaks = cleanPeaks(input.peaks);
+  const fileName = cleanText(input.fileName, 200);
+  let replacedChart: string | null = null;
+
+  const result = await refusable(() =>
+    tx(async (c) => {
+      await claim(c, audio.key, me.id);
+      if (chart) await claim(c, chart.key, me.id);
+      let songId = input.songId as string;
+      let n = 1;
+      if (version) {
+        const s = await c.query<{ writer_id: string; chord_chart_key: string | null }>('select writer_id, chord_chart_key from songs where id = $1 for update', [songId]);
+        if (!s.rows[0]) throw new Refused('Song not found.');
+        if (s.rows[0].writer_id !== me.id) throw new Refused('You can only add versions to your own songs.');
+        n = (await c.query<{ n: number }>('select coalesce(max(version_number), 0)::int + 1 as n from song_versions where song_id = $1', [songId])).rows[0].n;
+        // Blank fields keep what the song already has.
+        await c.query(
+          `update songs set status = $2,
+             feedback_focus = coalesce(nullif($3, ''), feedback_focus), lyrics = coalesce(nullif($4, ''), lyrics),
+             key = coalesce(nullif($5, ''), key), tempo = coalesce($6, tempo)
+           where id = $1`,
+          [songId, status, cleanText(input.feedbackFocus, 1000), cleanText(input.lyrics, 20000), cleanText(input.key, 12), tempo],
+        );
+        if (chart) replacedChart = s.rows[0].chord_chart_key;
+      } else {
+        const s = await c.query<{ id: string }>(
+          `insert into songs (writer_id, title, key, tempo, lyrics, feedback_focus, status) values ($1, $2, nullif($3, ''), $4, $5, $6, $7) returning id`,
+          [me.id, title, cleanText(input.key, 12), tempo, cleanText(input.lyrics, 20000), cleanText(input.feedbackFocus, 1000), status],
+        );
+        songId = s.rows[0].id;
+      }
+      if (chart) await setChart(c, songId, chart.key, chartName, chart.size);
+      await c.query(
+        'insert into song_versions (song_id, version_number, audio_key, duration_seconds, file_size, peaks, notes) values ($1, $2, $3, $4, $5, $6, $7)',
+        [songId, n, audio.key, duration, audio.size, peaks, fileName],
+      );
+      return { ok: true as const, id: songId };
+    }),
+  );
+  if (result.ok) {
+    await deleteFiles([replacedChart]);
+    revalidatePath('/', 'layout');
   }
+  return result;
+}
 
-  const title = input.title?.trim() ?? '';
+async function setChart(c: PoolClient, songId: string, key: string | null, name: string | null, size: number | null) {
+  await c.query('update songs set chord_chart_key = $2, chord_chart_name = $3, chord_chart_size = $4, chord_chart_pages = null where id = $1', [songId, key, name, size]);
+}
+
+export type SongEdit = {
+  songId: string;
+  title: string;
+  key: string;
+  tempo: number | null;
+  lyrics: string;
+  feedbackFocus: string;
+  status: SongStatus;
+  /** undefined = leave it, null = remove it */
+  chart?: { key: string; name: string } | null;
+};
+
+/** The song's writer or an admin. */
+async function editableSong(songId: string) {
+  const me = await requireMember();
+  if (!isUuid(songId)) return { me, song: null };
+  const song = await one<{ id: string; writer_id: string; chord_chart_key: string | null }>('select id, writer_id, chord_chart_key from songs where id = $1', [songId]);
+  return { me, song: song && (song.writer_id === me.id || me.role === 'admin') ? song : null };
+}
+
+export async function updateSong(input: SongEdit): Promise<ActionResult> {
+  const { me, song } = await editableSong(input.songId);
+  if (!song) return { ok: false, error: 'Only the writer or an admin can edit this song.' };
+  const title = cleanText(input.title, 1000);
   if (!title) return { ok: false, error: 'Give the song a title.' };
   if (title.length > 120) return { ok: false, error: 'Keep the title under 120 characters.' };
-  const id = await tx(async (c) => {
-    const s = await c.query<{ id: string }>(
-      `insert into songs (writer_id, title, key, tempo, lyrics, feedback_focus, status, chord_chart_name)
-       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-      [me.id, title, input.key?.trim().slice(0, 12) || null, tempo, (input.lyrics ?? '').trim().slice(0, 20000),
-        (input.feedbackFocus ?? '').trim().slice(0, 1000), status, input.chordChartName?.slice(0, 200) || null],
-    );
-    await c.query('insert into song_versions (song_id, version_number, duration_seconds, file_size, notes) values ($1, 1, $2, $3, $4)', [
-      s.rows[0].id, duration, input.fileSize, input.fileName.slice(0, 200),
-    ]);
-    return s.rows[0].id;
-  });
-  revalidatePath('/songs');
-  revalidatePath('/');
-  return { ok: true, id };
+  const tempo = cleanTempo(input.tempo);
+  if (tempo === 'bad') return { ok: false, error: 'Tempo should be between 20 and 300 BPM.' };
+  if (!isStatus(input.status)) return { ok: false, error: 'Choose a status.' };
+  const chart = input.chart ? await arrived(input.chart.key, 'chart', me.id) : null;
+  if (chart && !chart.ok) return chart;
+
+  const result = await refusable(() =>
+    tx(async (c) => {
+      await c.query(
+        `update songs set title = $2, key = nullif($3, ''), tempo = $4, lyrics = $5, feedback_focus = $6, status = $7 where id = $1`,
+        [song.id, title, cleanText(input.key, 12), tempo, cleanText(input.lyrics, 20000), cleanText(input.feedbackFocus, 1000), input.status],
+      );
+      if (chart) {
+        await claim(c, chart.key, me.id);
+        await setChart(c, song.id, chart.key, cleanText(input.chart?.name, 200) || 'chord-chart.pdf', chart.size);
+      } else if (input.chart === null) await setChart(c, song.id, null, null, null);
+      return { ok: true as const, id: song.id };
+    }),
+  );
+  if (result.ok) {
+    if (input.chart !== undefined) await deleteFiles([song.chord_chart_key]);
+    revalidatePath('/', 'layout');
+  }
+  return result;
+}
+
+/** Deletes the song with every version, comment and rating, then its files. */
+export async function deleteSong(songId: string): Promise<ActionResult> {
+  const { song } = await editableSong(songId);
+  if (!song) return { ok: false, error: 'Only the writer or an admin can delete this song.' };
+  const files = await query<{ audio_key: string | null }>('select audio_key from song_versions where song_id = $1', [song.id]);
+  await query('delete from songs where id = $1', [song.id]);
+  await deleteFiles([song.chord_chart_key, ...files.map((f) => f.audio_key)]);
+  revalidatePath('/', 'layout');
+  return { ok: true };
 }
